@@ -24,11 +24,11 @@
 #define PCLK_GPIO_NUM     22
 
 // Enter your Wi-Fi credentials
-const char* WIFI_SSID = "Ngsimon71@celcomdigifibre_2.4G";
-const char* WIFI_PASS = "24681357";
+const char* WIFI_SSID = "YOUR_WIFI_NAME";
+const char* WIFI_PASS = "YOUR_WIFI_PASSWORD";
 
 const char* AP_SSID = "SimonCam";
-const char* AP_PASS = "12345678";
+const char* AP_PASS = "YOUR_AP_PASSWORD";
 
 IPAddress local_IP(192, 168, 1, 9);
 IPAddress gateway(192, 168, 1, 1);
@@ -618,3 +618,4 @@ void loop()
   recordFrameIfDue();
   delay(2);
 }
+
