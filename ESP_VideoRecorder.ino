@@ -51,8 +51,21 @@ int currentGain = 8;
 bool autoGain = true;
 
 File videoFile;
+File indexFile;
 volatile bool recording = false;
 unsigned long lastRecordFrame = 0;
+String currentVideoPath;
+String currentIndexPath;
+uint32_t aviFrameCount = 0;
+uint32_t aviMoviBytes = 0;
+uint32_t aviMaxFrameBytes = 0;
+uint32_t aviRiffSizeOffset = 0;
+uint32_t aviMainFramesOffset = 0;
+uint32_t aviMainBufferOffset = 0;
+uint32_t aviStreamFramesOffset = 0;
+uint32_t aviStreamBufferOffset = 0;
+uint32_t aviMoviSizeOffset = 0;
+uint32_t aviMoviTypeOffset = 0;
 
 bool initCamera()
 {
@@ -136,6 +149,170 @@ String nextFileName(const char* prefix, const char* extension)
     if (!SD_MMC.exists(path)) return String(path);
   }
   return String();
+}
+
+bool aviWriteFourCC(File& file, const char* value)
+{
+  return file.write(reinterpret_cast<const uint8_t*>(value), 4) == 4;
+}
+
+bool aviWriteU16(File& file, uint16_t value)
+{
+  uint8_t bytes[2] = {
+    static_cast<uint8_t>(value & 0xff),
+    static_cast<uint8_t>((value >> 8) & 0xff)
+  };
+  return file.write(bytes, sizeof(bytes)) == sizeof(bytes);
+}
+
+bool aviWriteU32(File& file, uint32_t value)
+{
+  uint8_t bytes[4] = {
+    static_cast<uint8_t>(value & 0xff),
+    static_cast<uint8_t>((value >> 8) & 0xff),
+    static_cast<uint8_t>((value >> 16) & 0xff),
+    static_cast<uint8_t>((value >> 24) & 0xff)
+  };
+  return file.write(bytes, sizeof(bytes)) == sizeof(bytes);
+}
+
+bool aviPatchU32(File& file, uint32_t offset, uint32_t value)
+{
+  if (!file.seek(offset)) return false;
+  return aviWriteU32(file, value);
+}
+
+bool writeAviHeader(uint16_t width, uint16_t height)
+{
+  if (!aviWriteFourCC(videoFile, "RIFF")) return false;
+  aviRiffSizeOffset = videoFile.position();
+  if (!aviWriteU32(videoFile, 0) || !aviWriteFourCC(videoFile, "AVI ")) return false;
+
+  if (!aviWriteFourCC(videoFile, "LIST")) return false;
+  uint32_t hdrlSizeOffset = videoFile.position();
+  if (!aviWriteU32(videoFile, 0)) return false;
+  uint32_t hdrlPayloadStart = videoFile.position();
+  if (!aviWriteFourCC(videoFile, "hdrl")) return false;
+
+  if (!aviWriteFourCC(videoFile, "avih") || !aviWriteU32(videoFile, 56)) return false;
+  if (!aviWriteU32(videoFile, 200000) ||
+      !aviWriteU32(videoFile, 0) ||
+      !aviWriteU32(videoFile, 0) ||
+      !aviWriteU32(videoFile, 0x10)) return false;
+  aviMainFramesOffset = videoFile.position();
+  if (!aviWriteU32(videoFile, 0) ||
+      !aviWriteU32(videoFile, 0) ||
+      !aviWriteU32(videoFile, 1)) return false;
+  aviMainBufferOffset = videoFile.position();
+  if (!aviWriteU32(videoFile, 0) ||
+      !aviWriteU32(videoFile, width) ||
+      !aviWriteU32(videoFile, height) ||
+      !aviWriteU32(videoFile, 0) ||
+      !aviWriteU32(videoFile, 0) ||
+      !aviWriteU32(videoFile, 0) ||
+      !aviWriteU32(videoFile, 0)) return false;
+
+  if (!aviWriteFourCC(videoFile, "LIST")) return false;
+  uint32_t strlSizeOffset = videoFile.position();
+  if (!aviWriteU32(videoFile, 0)) return false;
+  uint32_t strlPayloadStart = videoFile.position();
+  if (!aviWriteFourCC(videoFile, "strl") ||
+      !aviWriteFourCC(videoFile, "strh") ||
+      !aviWriteU32(videoFile, 56) ||
+      !aviWriteFourCC(videoFile, "vids") ||
+      !aviWriteFourCC(videoFile, "MJPG") ||
+      !aviWriteU32(videoFile, 0) ||
+      !aviWriteU16(videoFile, 0) ||
+      !aviWriteU16(videoFile, 0) ||
+      !aviWriteU32(videoFile, 0) ||
+      !aviWriteU32(videoFile, 1) ||
+      !aviWriteU32(videoFile, 5) ||
+      !aviWriteU32(videoFile, 0)) return false;
+
+  aviStreamFramesOffset = videoFile.position();
+  if (!aviWriteU32(videoFile, 0)) return false;
+  aviStreamBufferOffset = videoFile.position();
+  if (!aviWriteU32(videoFile, 0) ||
+      !aviWriteU32(videoFile, 0xffffffff) ||
+      !aviWriteU32(videoFile, 0) ||
+      !aviWriteU16(videoFile, 0) ||
+      !aviWriteU16(videoFile, 0) ||
+      !aviWriteU16(videoFile, width) ||
+      !aviWriteU16(videoFile, height) ||
+      !aviWriteFourCC(videoFile, "strf") ||
+      !aviWriteU32(videoFile, 40) ||
+      !aviWriteU32(videoFile, 40) ||
+      !aviWriteU32(videoFile, width) ||
+      !aviWriteU32(videoFile, height) ||
+      !aviWriteU16(videoFile, 1) ||
+      !aviWriteU16(videoFile, 24) ||
+      !aviWriteFourCC(videoFile, "MJPG") ||
+      !aviWriteU32(videoFile, 0) ||
+      !aviWriteU32(videoFile, 0) ||
+      !aviWriteU32(videoFile, 0) ||
+      !aviWriteU32(videoFile, 0) ||
+      !aviWriteU32(videoFile, 0)) return false;
+
+  uint32_t strlEnd = videoFile.position();
+  if (!aviPatchU32(videoFile, strlSizeOffset, strlEnd - strlPayloadStart) ||
+      !aviPatchU32(videoFile, hdrlSizeOffset, strlEnd - hdrlPayloadStart) ||
+      !videoFile.seek(strlEnd)) return false;
+
+  if (!aviWriteFourCC(videoFile, "LIST")) return false;
+  aviMoviSizeOffset = videoFile.position();
+  if (!aviWriteU32(videoFile, 4)) return false;
+  aviMoviTypeOffset = videoFile.position();
+  if (!aviWriteFourCC(videoFile, "movi")) return false;
+  return videoFile.position() == 224;
+}
+
+void finishRecording()
+{
+  recording = false;
+  if (!videoFile) {
+    if (indexFile) indexFile.close();
+    return;
+  }
+
+  videoFile.flush();
+  if (indexFile) {
+    indexFile.flush();
+    indexFile.seek(0);
+  }
+
+  if (aviFrameCount > 0 && indexFile) {
+    aviWriteFourCC(videoFile, "idx1");
+    aviWriteU32(videoFile, aviFrameCount * 16);
+
+    uint8_t buffer[512];
+    while (indexFile.available()) {
+      size_t count = indexFile.read(buffer, sizeof(buffer));
+      if (count == 0 || videoFile.write(buffer, count) != count) break;
+    }
+
+    uint32_t finalSize = videoFile.position();
+    aviPatchU32(videoFile, aviRiffSizeOffset, finalSize - 8);
+    aviPatchU32(videoFile, aviMainFramesOffset, aviFrameCount);
+    aviPatchU32(videoFile, aviMainBufferOffset, aviMaxFrameBytes);
+    aviPatchU32(videoFile, aviStreamFramesOffset, aviFrameCount);
+    aviPatchU32(videoFile, aviStreamBufferOffset, aviMaxFrameBytes);
+    aviPatchU32(videoFile, aviMoviSizeOffset, aviMoviBytes + 4);
+    videoFile.flush();
+    Serial.printf("AVI finalized: %s, %lu frames\n",
+                  currentVideoPath.c_str(),
+                  (unsigned long)aviFrameCount);
+  } else {
+    Serial.println("No complete frames recorded; removing empty AVI");
+    videoFile.close();
+    if (indexFile) indexFile.close();
+    SD_MMC.remove(currentVideoPath);
+    SD_MMC.remove(currentIndexPath);
+    return;
+  }
+
+  videoFile.close();
+  if (indexFile) indexFile.close();
+  SD_MMC.remove(currentIndexPath);
 }
 
 String sliderControl(const char* id, const char* label, int minValue, int maxValue, int value)
@@ -295,37 +472,63 @@ void handleRecord()
       return;
     }
 
-    String videoPath = nextFileName("VIDEO", ".MJPEG");
-    if (videoPath.length() == 0) {
+    currentVideoPath = nextFileName("VIDEO", ".AVI");
+    if (currentVideoPath.length() == 0) {
       server.send(507, "text/plain", "No free recording filename");
       return;
     }
 
-    videoFile = SD_MMC.open(videoPath, FILE_WRITE);
-    if (!videoFile) {
-      server.send(500, "text/plain", "Could not create video file");
+    currentIndexPath = currentVideoPath;
+    currentIndexPath.replace(".AVI", ".IDX");
+
+    videoFile = SD_MMC.open(currentVideoPath, FILE_WRITE);
+    indexFile = SD_MMC.open(currentIndexPath, FILE_WRITE);
+    if (!videoFile || !indexFile) {
+      if (videoFile) videoFile.close();
+      if (indexFile) indexFile.close();
+      SD_MMC.remove(currentVideoPath);
+      SD_MMC.remove(currentIndexPath);
+      server.send(500, "text/plain", "Could not create AVI and index files");
+      return;
+    }
+
+    uint16_t width = 640;
+    uint16_t height = 480;
+    if (currentResolution == "QVGA") { width = 320; height = 240; }
+    else if (currentResolution == "SVGA") { width = 800; height = 600; }
+    else if (currentResolution == "HD") { width = 1280; height = 720; }
+
+    aviFrameCount = 0;
+    aviMoviBytes = 0;
+    aviMaxFrameBytes = 0;
+    if (!writeAviHeader(width, height)) {
+      videoFile.close();
+      indexFile.close();
+      SD_MMC.remove(currentVideoPath);
+      SD_MMC.remove(currentIndexPath);
+      server.send(500, "text/plain", "Could not write AVI header");
       return;
     }
 
     lastRecordFrame = 0;
     recording = true;
-    Serial.printf("Recording started: %s\n", videoPath.c_str());
-    server.send(200, "text/plain", String("Recording started: ") + videoPath);
+    Serial.printf("AVI recording started: %s\n", currentVideoPath.c_str());
+    server.send(200, "text/plain", String("AVI recording started: ") + currentVideoPath);
     return;
   }
 
-  recording = false;
-  if (videoFile) {
-    videoFile.flush();
-    videoFile.close();
+  if (!recording) {
+    server.send(200, "text/plain", "No recording is running");
+    return;
   }
-  Serial.println("Recording stopped");
-  server.send(200, "text/plain", "Recording stopped. Download it from VIEW SD FILES.");
+
+  finishRecording();
+  server.send(200, "text/plain", "AVI recording finalized. Download it from VIEW SD FILES.");
 }
 
 void recordFrameIfDue()
 {
-  if (!recording || !videoFile) return;
+  if (!recording || !videoFile || !indexFile) return;
   unsigned long now = millis();
   if (now - lastRecordFrame < 200) return;
   lastRecordFrame = now;
@@ -336,12 +539,41 @@ void recordFrameIfDue()
     return;
   }
 
-  size_t written = videoFile.write(fb->buf, fb->len);
+  uint32_t frameSize = fb->len;
+  uint32_t frameStart = videoFile.position();
+  uint32_t frameOffset = frameStart - aviMoviTypeOffset;
+  uint8_t pad = frameSize & 1;
+
+  bool ok = aviWriteFourCC(videoFile, "00dc") &&
+            aviWriteU32(videoFile, frameSize) &&
+            videoFile.write(fb->buf, frameSize) == frameSize;
+  if (ok && pad) {
+    uint8_t zero = 0;
+    ok = videoFile.write(&zero, 1) == 1;
+  }
+
   esp_camera_fb_return(fb);
-  if (written == 0) {
-    Serial.println("SD write failed; stopping recording");
-    recording = false;
-    videoFile.close();
+
+  if (ok) {
+    ok = aviWriteFourCC(indexFile, "00dc") &&
+         aviWriteU32(indexFile, 0x10) &&
+         aviWriteU32(indexFile, frameOffset) &&
+         aviWriteU32(indexFile, frameSize);
+  }
+
+  if (!ok) {
+    Serial.println("AVI or index write failed; stopping recording");
+    finishRecording();
+    return;
+  }
+
+  aviMoviBytes += 8 + frameSize + pad;
+  ++aviFrameCount;
+  if (frameSize > aviMaxFrameBytes) aviMaxFrameBytes = frameSize;
+
+  if (videoFile.position() > 0xF0000000UL) {
+    Serial.println("AVI reached the 32-bit size limit; stopping recording");
+    finishRecording();
   }
 }
 
