@@ -149,32 +149,6 @@ void startNetwork(bool forceAP = false)
     Serial.println(WiFi.localIP());
   }
 }
-{
-  WiFi.mode(WIFI_STA);
-  WiFi.config(local_IP, gateway, subnet, primaryDNS, secondaryDNS);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-
-  Serial.print("Connecting to Wi-Fi");
-  for (int i = 0; i < 30 && WiFi.status() != WL_CONNECTED; ++i) {
-    delay(500);
-    Serial.print(".");
-  }
-  Serial.println();
-
-  wifiConnected = (WiFi.status() == WL_CONNECTED);
-
-  if (!wifiConnected) {
-    WiFi.mode(WIFI_AP);
-    WiFi.softAP(AP_SSID, AP_PASS);
-    Serial.println("Wi-Fi unavailable; started SimonCam access point.");
-    Serial.print("Connect to SimonCam, then open http://");
-    Serial.println(WiFi.softAPIP());
-  } else {
-    Serial.print("Connected. Open http://");
-    Serial.println(WiFi.localIP());
-  }
-}
-
 void initSD()
 {
   sdPresent = SD_MMC.begin();
