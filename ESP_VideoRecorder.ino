@@ -108,7 +108,47 @@ bool initCamera()
   return true;
 }
 
-void startNetwork()
+void startNetwork(bool forceAP = false)
+{
+  WiFi.disconnect(true);
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_OFF);
+  delay(200);
+
+  if (forceAP) {
+    WiFi.mode(WIFI_AP);
+    WiFi.softAP(AP_SSID, AP_PASS);
+    wifiConnected = false;
+    Serial.println("Manual AP mode started.");
+    Serial.print("Connect to SimonCam, then open http://");
+    Serial.println(WiFi.softAPIP());
+    return;
+  }
+
+  WiFi.mode(WIFI_STA);
+  WiFi.config(local_IP, gateway, subnet, primaryDNS, secondaryDNS);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+
+  Serial.print("Connecting to Wi-Fi");
+  for (int i = 0; i < 30 && WiFi.status() != WL_CONNECTED; ++i) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println();
+
+  wifiConnected = (WiFi.status() == WL_CONNECTED);
+
+  if (!wifiConnected) {
+    WiFi.mode(WIFI_AP);
+    WiFi.softAP(AP_SSID, AP_PASS);
+    Serial.println("Router unavailable; automatically started SimonCam AP.");
+    Serial.print("Connect to SimonCam, then open http://");
+    Serial.println(WiFi.softAPIP());
+  } else {
+    Serial.print("Connected. Open http://");
+    Serial.println(WiFi.localIP());
+  }
+}
 {
   WiFi.mode(WIFI_STA);
   WiFi.config(local_IP, gateway, subnet, primaryDNS, secondaryDNS);
@@ -362,7 +402,11 @@ String buildPage()
   );
 
   html += sdPresent ? F("SD OK") : F("SD unavailable");
+  html += wifiConnected ? F(" | Router Wi-Fi") : F(" | SimonCam AP");
   html += F("</p><div class='row'>"
+            "<button onclick=\"switchWifi('router')\">USE ROUTER WI-FI</button>"
+            "<button onclick=\"switchWifi('ap')\">USE CAMERA AP</button>"
+            "</div><div class='row'>"
             "<button class='start' onclick='startStream()'>START</button>"
             "<button class='stop' onclick='stopStream()'>STOP</button>"
             "</div>"
@@ -390,6 +434,10 @@ String buildPage()
     "function stopStream(){document.getElementById('video').removeAttribute('src');}"
     "function recordStart(){fetch('/record?start=1').then(r=>r.text()).then(alert);}"
     "function recordStop(){fetch('/record?start=0').then(r=>r.text()).then(alert);}"
+    "function switchWifi(mode){"
+    "const message=mode==='ap'?'Switching to SimonCam AP. Reconnect to that Wi-Fi and open http://192.168.4.1':'Switching to router Wi-Fi; automatic AP fallback remains enabled.';"
+    "alert(message);fetch('/wifi?mode='+mode);"
+    "}"
     "let adjustTimer;"
     "function adjustCam(key,value){"
     "document.getElementById(key+'Value').textContent=value;"
@@ -666,6 +714,23 @@ void handleMirror()
   redirectHome();
 }
 
+void handleWifiMode()
+{
+  String mode = server.arg("mode");
+  if (mode != "ap" && mode != "router") {
+    server.send(400, "text/plain", "Use mode=ap or mode=router");
+    return;
+  }
+
+  bool useAP = (mode == "ap");
+  server.send(200, "text/plain",
+              useAP ? "Switching to SimonCam AP" : "Switching to router Wi-Fi; AP fallback is enabled");
+
+  // Let the response reach the browser before changing the network interface.
+  delay(500);
+  startNetwork(useAP);
+}
+
 void handleImageSettings()
 {
   sensor_t* sensor = esp_camera_sensor_get();
@@ -838,6 +903,7 @@ void setup()
   server.on("/mirror", HTTP_GET, handleMirror);
   server.on("/resolution", HTTP_GET, handleResolution);
   server.on("/settings", HTTP_GET, handleImageSettings);
+  server.on("/wifi", HTTP_GET, handleWifiMode);
   server.begin();
 
   startStreamServer();
